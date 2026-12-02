@@ -1,6 +1,6 @@
 # OS-005 local security assessment — 2 December 2026
 
-This assesses a local `1.1.0-gregorin.1` candidate, not a published image or production installation. Publication remains on hold pending the unresolved BusyBox finding and the release gates in `custom-releases.md`. The Product Owner has not accepted any residual risk.
+This assesses a local `1.1.0-gregorin.1` candidate, not a published image or production installation. The [subsequent BusyBox investigation](os005-busybox-investigation.md) supersedes the initial uncertainty below. Publication remains subject to the Product Owner's decision and the release gates in `custom-releases.md`; no risk acceptance is assumed.
 
 ## Remediation and dependency audit
 
@@ -19,7 +19,7 @@ Docker Scout 1.27.0 scanned local linux/amd64 images on 2 December, filtered to 
 Frontend image `sha256:5ea5b5125eda0fc542d788216b7ff496a27c3b647c196b48aa98f1754b36d5fd` retained two high matches:
 
 - CVE-2026-107891, musl 1.2.6-r3: [upstream](https://www.openwall.com/lists/musl/2026/10/21/1) says exploitation requires an application to compile an untrusted regular expression with libc `regcomp`. The nginx configuration contains fixed expressions; no route accepting a regex to compile was identified. This does not prove all indirect paths absent. Alpine did not offer Scout's 1.2.6-r6 fix in the checked repository. Recheck and update the base when available.
-- CVE-2026-140044, BusyBox 1.37.0-r32: Scout lists a high finding and fix 1.38.0-r9 but supplied no advisory description; the checked Alpine repository offered only r32. BusyBox is present, but its vulnerable operation and reachability could not be established. **Do not treat this as cleared:** obtain authoritative advisory details, assess the exact image and update to a fixed supported package, or obtain an explicit Product Owner risk decision before release.
+- CVE-2026-140044, BusyBox 1.37.0-r32: Scout listed a high finding and fix 1.38.0-r9. Subsequent [investigation](os005-busybox-investigation.md) found Alpine 3.24 identifies r32 as fixed, and the affected OpenRC service and BusyBox httpd applet are absent in the inspected candidate. Treat this as a likely scanner version-matching false positive for the examined image, subject to the documented verification conditions.
 
 The earlier frontend scan reported nine high/critical findings. The package refresh removed Scout's zlib, OpenSSL and libxml2 matches, leaving the two above. The previous backend scan after Pillow remediation had seven high/critical matches, including pip's vendored certifi, urllib3 and msgpack; the pip update removed six. Scout's findings are package matches, not independent exploit demonstrations.
 
