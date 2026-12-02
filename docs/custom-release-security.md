@@ -1,5 +1,7 @@
 # Candidate security assessment — 2 December 2026
 
+This is the pre-remediation baseline. For the current local candidate and remaining gates, see [OS-005 security assessment](os005-security.md).
+
 This assessment concerns the local `1.1.0-gregorin.1` candidate, not an inspected production deployment. It is not an exploit test or a complete security review. Re-run scans against the final, published platform images before any release. Do not publish or deploy this candidate until the gates in `custom-releases.md` are satisfied.
 
 ## Recommended release blocker: Pillow image parsing

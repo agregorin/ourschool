@@ -15,7 +15,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 
 # Refresh packaging tools too: the Python base image can bundle old versions.
-RUN pip install --no-cache-dir --upgrade pip==26.2.1 setuptools==84.0.0 wheel==0.48.0 \
+RUN pip install --no-cache-dir --upgrade pip==26.3 setuptools==84.0.0 wheel==0.48.0 \
     && pip install --no-cache-dir -r requirements.txt
 
 # Copy application code

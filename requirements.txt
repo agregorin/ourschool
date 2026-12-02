@@ -24,7 +24,7 @@ pydantic[email]==2.13.5
 pydantic-settings==2.15.0
 
 # Image processing for the Points Shop (upload validation, downscale, re-encode)
-Pillow==12.3.0
+Pillow==13.0.0
 
 # Outbound HTTP client for the Paperless-NGX integration.
 httpx==0.28.1

@@ -1,5 +1,7 @@
 # Local candidate validation — 2 December 2026
 
+This is the pre-OS-005 baseline. See [OS-005 security assessment](os005-security.md) for subsequent dependency changes and validation.
+
 This records checks on the working tree prepared for `1.1.0-gregorin.1`. It is local evidence, not a published release, hosted CI run, production test, or substitute for the gates in `custom-releases.md`.
 
 - Both Dockerfiles built local `linux/amd64` images. The normal backend image startup (without the older Compose CRLF workaround) migrated and seeded a separate synthetic PostgreSQL database; `/health/db` returned healthy at migration `c7d8e9f0a1b2`, and the backend reported `1.1.0-gregorin.1`.

@@ -2,7 +2,7 @@
 
 The `1.1.0-gregorin.1` candidate is based on upstream `v1.1` and includes the favicon and this fork's release infrastructure. It is **not yet published or deployed**. `1.1.0-gregorin.1` is a SemVer prerelease; its tag is `v1.1.0-gregorin.1`. The public corresponding-source location will be `https://github.com/agregorin/ourschool/tree/v1.1.0-gregorin.1` once the exact release commit and tag are published. Until then that link may not resolve. Never release an image unless its source tag resolves to the exact corresponding commit.
 
-**Security hold:** the local candidate retains Pillow 12.3.0. The [candidate security assessment](custom-release-security.md) recommends remediation before publication or deployment; no dependency changes are included here.
+**Security hold:** see the [OS-005 security assessment](os005-security.md) for the remediated dependencies, remaining image findings and release gates. Publication and deployment remain subject to the Product Owner's separate approval.
 
 ## One-time setup, after separate authorization
 
