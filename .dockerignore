@@ -6,6 +6,18 @@
 .env
 .env.*
 *.env
+frontend/env
+*.key
+*.pem
+*.p12
+*.pfx
+.backups/
+*.sql
+*.sql.gz
+*.dump
+.os003-*
+.os004-*
+.release-*
 
 # Python
 .venv

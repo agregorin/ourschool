@@ -22,6 +22,7 @@
  * The backend blocks every other endpoint until the password is changed.
  */
 import React, { useState } from 'react'
+import SourceLink from '../components/SourceLink'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { api } from '../services/api'
@@ -160,6 +161,7 @@ const ChangePasswordRequired: React.FC = () => {
             Sign in as a different user
           </button>
         </form>
+        <div className="mt-6 text-center"><SourceLink /></div>
       </div>
     </div>
   )

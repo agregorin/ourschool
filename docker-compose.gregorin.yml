@@ -1,0 +1,8 @@
+# Explicit, reviewable override for a pull-based installation. Combine with the
+# existing production base and any existing external-database override. Set
+# both references to approved ghcr.io/agregorin images pinned by digest.
+services:
+  backend:
+    image: ${OURSCHOOL_BACKEND_IMAGE:?Set the approved backend image by digest}
+  frontend:
+    image: ${OURSCHOOL_FRONTEND_IMAGE:?Set the approved frontend image by digest}

@@ -21,6 +21,7 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { Eye, EyeOff, GraduationCap } from 'lucide-react'
 import { config } from '../config/env'
+import SourceLink from '../components/SourceLink'
 
 const Login: React.FC = () => {
   const [username, setUsername] = useState('')
@@ -145,6 +146,7 @@ const Login: React.FC = () => {
             )}
           </button>
         </form>
+        <div className="mt-6 text-center"><SourceLink /></div>
       </div>
     </div>
   )

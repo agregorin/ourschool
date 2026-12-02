@@ -39,7 +39,7 @@ export const config = {
   // Application Settings
   app: {
     name: import.meta.env.VITE_APP_NAME || 'OurSchool - Homeschool Management',
-    // Baked in at build time (see Dockerfile.frontend APP_VERSION build arg).
+    // Baked from VERSION into the Docker frontend build.
     version: import.meta.env.VITE_APP_VERSION || 'dev',
   },
   

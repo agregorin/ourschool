@@ -1,5 +1,9 @@
 # Release Checklist
 
+> This upstream checklist is retained for reference. Its `main`, `DGAzr`
+> images, tag commands and publishing description do not describe this fork.
+> Use [Custom releases](custom-releases.md) for Gregorin releases.
+
 How to cut an OurSchool release. The runtime version has a single source of
 truth — the repo-root `VERSION` file — but package and deployment metadata
 must be bumped with it.

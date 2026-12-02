@@ -17,6 +17,13 @@ for attempt in {1..30}; do
     sleep 1
 done
 
+# The frontend must identify the same release as the backend VERSION file.
+version=$(tr -d '\r\n' < VERSION)
+if [[ -z "$version" ]] || ! docker exec "$container" sh -c 'grep -F -l -- "$1" /usr/share/nginx/html/assets/*.js >/dev/null' sh "$version"; then
+    echo 'Frontend bundle does not contain the expected VERSION.' >&2
+    exit 1
+fi
+
 worker=$(docker exec "$container" find /usr/share/nginx/html/assets \
     -maxdepth 1 -name 'pdf.worker*.mjs')
 if [[ -z "$worker" || "$worker" == *$'\n'* ]]; then

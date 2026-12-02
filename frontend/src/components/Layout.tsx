@@ -25,6 +25,7 @@ import { useTheme } from '../contexts/ThemeContext'
 import PointsDisplay from './PointsDisplay'
 import AccountMenu from './AccountMenu'
 import StudentSessionDialog from './StudentSessionDialog'
+import SourceLink from './SourceLink'
 import { User } from '../types'
 import { type LucideIcon,
   Home,
@@ -184,6 +185,7 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
           <LogOut size={15} />
         </button>
       </div>
+      <div className="px-2"><SourceLink /></div>
     </div>
   </div>
 )

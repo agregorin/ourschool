@@ -27,7 +27,7 @@ COPY seed_data.py .
 COPY VERSION .
 
 # Make start script executable and create non-root user
-RUN chmod +x start.sh && \
+RUN sed -i 's/\r$//' start.sh && chmod +x start.sh && \
     useradd -m -u 1000 appuser && \
     chown -R appuser:appuser /app
 USER appuser

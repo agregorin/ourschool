@@ -6,6 +6,12 @@ All notable changes to OurSchool are documented here.
 
 ## [Unreleased]
 
+## [1.1.0-gregorin.1] — 2026-12-02 (candidate)
+
+- Use the OurSchool graduation-cap mark as the browser favicon.
+- Show the corresponding source for the custom release and prepare fork-owned,
+  digest-pinned image deployment.
+
 ## [v1.1] — 2026-10-07
 
 ### PIN-protected student switching

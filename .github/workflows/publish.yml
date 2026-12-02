@@ -1,86 +1,62 @@
-name: Publish
+name: Publish custom release
 
 on:
   push:
-    branches: [main, dev]
-    tags: ["v1.1*"]
+    tags: ['v*-gregorin.*']
 
-env:
-  REGISTRY: ghcr.io
-  OWNER: dgazr
+permissions:
+  contents: read
 
 jobs:
-  # Images are only published if the full CI suite passes on the same commit.
   ci:
+    if: github.repository == 'agregorin/ourschool'
     uses: ./.github/workflows/ci.yml
 
   publish:
+    if: github.repository == 'agregorin/ourschool'
     needs: ci
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
-
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v3
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
+      - name: Validate release identity
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          version=$(tr -d '\r\n' < VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-gregorin\.[1-9][0-9]*$ ]]
+          [[ "$RELEASE_TAG" == "v$version" ]]
+          node -e 'const p=require("./frontend/package.json"); const l=require("./frontend/package-lock.json"); const v=require("fs").readFileSync("VERSION","utf8").trim(); if(p.version!==v || l.version!==v || l.packages[""].version!==v) process.exit(1)'
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
         with:
-          registry: ${{ env.REGISTRY }}
+          registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata (backend)
-        id: meta-backend
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.OWNER }}/ourschool-backend
-          tags: |
-            type=ref,event=tag
-            type=semver,pattern=v{{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=ref,event=branch
-            type=sha,prefix=sha-,format=short
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
-
-      - name: Extract metadata (frontend)
-        id: meta-frontend
-        uses: docker/metadata-action@v5
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.OWNER }}/ourschool-frontend
-          tags: |
-            type=ref,event=tag
-            type=semver,pattern=v{{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=ref,event=branch
-            type=sha,prefix=sha-,format=short
-            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
-
-      - name: Build and push backend
+      - name: Publish backend
         uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile.backend
           push: true
           platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.meta-backend.outputs.tags }}
-          labels: ${{ steps.meta-backend.outputs.labels }}
-
-      - name: Build and push frontend
+          tags: ghcr.io/agregorin/ourschool-backend:${{ github.ref_name }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/agregorin/ourschool
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ github.ref_name }}
+      - name: Publish frontend
         uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile.frontend
           push: true
           platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.meta-frontend.outputs.tags }}
-          labels: ${{ steps.meta-frontend.outputs.labels }}
-          build-args: |
-            APP_VERSION=${{ github.ref_name }}
+          tags: ghcr.io/agregorin/ourschool-frontend:${{ github.ref_name }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/agregorin/ourschool
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ github.ref_name }}

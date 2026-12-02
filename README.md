@@ -2,6 +2,11 @@
 
 **Homeschool Management System**
 
+> **Custom fork release candidate:** `1.1.0-gregorin.1` is prepared locally;
+> it is not published or deployed. See [Custom releases](docs/custom-releases.md)
+> for the fork's release and digest-pinned deployment process. The upstream
+> quick start below remains upstream documentation and does not deploy this fork.
+
 OurSchool is a self-hosted homeschool management system for families who take attendance seriously, grade assignments carefully, and really don't want to maintain a pile of spreadsheets. It handles the administrative grind — attendance, subjects, assignments, grading, reports, and a shameless gamification points system — so you can spend more time on the actual teaching.
 
 > **Stable release — [`v1.1`](https://github.com/DGAzr/ourschool/tree/v1.1)**
