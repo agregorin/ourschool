@@ -1,5 +1,12 @@
 Be concise and use plain language.
 
+## Development boundaries
+
+- Follow the AI Workforce assignment and workflow policies. Use only synthetic data for development and tests; do not access production records or credentials.
+- Preserve upstream copyright and licensing notices. Keep corresponding source available for deployed versions as described in `docs/workforce-onboarding.md`.
+- Do not push, publish images, or deploy without explicit human approval. Record tests and limitations accurately; do not mark work accepted.
+- Review `docs/workforce-onboarding.md` and the existing deployment and release guides before release or operational work.
+
 ## Storage policy
 
 - Keep school records completely exportable and restorable through the JSON backup.

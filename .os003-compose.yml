@@ -1,0 +1,36 @@
+services:
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: os003_synthetic
+      POSTGRES_USER: os003
+      POSTGRES_PASSWORD: synthetic-only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U os003 -d os003_synthetic"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    volumes:
+      - synthetic_db:/var/lib/postgresql/data
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    command: ["sh", "-c", "tr -d '\\r' < /app/start.sh > /tmp/os003-start.sh && exec bash /tmp/os003-start.sh"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://os003:synthetic-only@db:5432/os003_synthetic
+      SECRET_KEY: synthetic-only-key-not-for-production-123456789
+      ALLOWED_ORIGINS: http://127.0.0.1:18473
+    depends_on:
+      db:
+        condition: service_healthy
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    ports:
+      - "127.0.0.1:18473:80"
+    depends_on:
+      - backend
+volumes:
+  synthetic_db:
