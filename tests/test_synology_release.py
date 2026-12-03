@@ -1,8 +1,34 @@
 """Safety checks for the operator-run release helper; no production services."""
 
 import pytest
+import os
 
 from utils.synology_release import ReleaseError, check_db, deploy, pinned, replace_images, validate_running, verify_revision
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() != 0, reason="requires root in an isolated POSIX test container")
+def test_atomic_compose_preserves_owner_group_and_mode_and_fails_closed(tmp_path, monkeypatch):
+    import utils.synology_release as helper
+
+    path = tmp_path / "docker-compose.yml"
+    path.write_bytes(b"original")
+    os.chown(path, 12345, 12346)
+    os.chmod(path, 0o644)
+    expected = helper.file_metadata(path)
+    helper.atomic_compose_write(path, b"deployed", expected)
+    assert helper.file_metadata(path) == expected
+    assert path.read_bytes() == b"deployed"
+    helper.atomic_compose_write(path, b"rolled back", expected)
+    assert helper.file_metadata(path) == expected
+    assert path.read_bytes() == b"rolled back"
+    def denied(*args):
+        raise PermissionError("synthetic denial")
+    monkeypatch.setattr(helper.os, "chown", denied)
+    with pytest.raises(ReleaseError, match="ownership or permissions"):
+        helper.atomic_compose_write(path, b"must not replace", expected)
+    assert path.read_bytes() == b"rolled back"
+    assert helper.file_metadata(path) == expected
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["docker-compose.yml"]
 
 
 def test_only_expected_digest_repositories_and_components_are_accepted():
@@ -31,6 +57,26 @@ def test_high_risk_release_stops_before_mutating_services(tmp_path):
     with pytest.raises(ReleaseError, match="rehearsal"):
         deploy({}, tmp_path, [], tmp_path / "env", tmp_path, manifest)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["release.json"]
+
+
+def test_python38_main_cleans_up_lock_on_refusal(tmp_path, monkeypatch):
+    import json
+    import sys
+    import utils.synology_release as helper
+
+    (tmp_path / "docker-compose.yml").write_text("services: {}\n")
+    (tmp_path / ".env").write_text("")
+    state = tmp_path / "state"
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({"directory": str(tmp_path), "project": "synthetic",
+                                    "compose_files": ["docker-compose.yml"], "env_file": ".env",
+                                    "state_directory": str(state)}))
+    manifest = tmp_path / "release.json"
+    manifest.write_text(json.dumps(dict(images("a"), risk="high", version="1.1.0-gregorin.1",
+                                        source_commit="a" * 40, migration_revision="abc123")))
+    monkeypatch.setattr(sys, "argv", ["helper", "--settings", str(settings), "deploy", str(manifest)])
+    assert helper.main() == 1
+    assert not (state / "release.lock").exists()
 
 
 def images(digit):
@@ -83,6 +129,8 @@ def test_synthetic_deploy_and_interrupted_mixed_rollback(tmp_path, monkeypatch):
     original = ("services:\n  backend:\n    image: " + old["backend"] + "\n"
                 "  frontend:\n    image: " + old["frontend"] + "\n  db:\n    image: postgres:15\n").encode()
     compose_file.write_bytes(original)
+    os.chmod(compose_file, 0o644)
+    metadata = helper.file_metadata(compose_file)
     env = tmp_path / ".env"
     env.write_text("SYNTHETIC=1\n")
     state = tmp_path / "state"
@@ -121,6 +169,7 @@ def test_synthetic_deploy_and_interrupted_mixed_rollback(tmp_path, monkeypatch):
     monkeypatch.setattr(helper, "config", fake_config)
     monkeypatch.setattr(helper, "run", fake_run)
     helper.deploy(settings, tmp_path, [compose_file], env, state, manifest)
+    assert helper.file_metadata(compose_file) == metadata
     folder = next(p for p in state.iterdir() if p.is_dir())
     assert replace_images(compose_file.read_bytes(), old)[1] == new
     assert running == new
@@ -133,6 +182,7 @@ def test_synthetic_deploy_and_interrupted_mixed_rollback(tmp_path, monkeypatch):
     assert replace_images(compose_file.read_bytes(), old)[1] == new
     revision[0] = "abc123"
     helper.rollback(settings, tmp_path, [compose_file], env, folder, True)
+    assert helper.file_metadata(compose_file) == metadata
     assert running == old
     assert compose_file.read_bytes() == original
     with pytest.raises(ReleaseError):

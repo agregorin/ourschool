@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -69,6 +70,37 @@ def atomic_write(path, data, mode):
             os.fsync(out.fileno())
         os.chmod(temp, mode)
         os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
+def file_metadata(path):
+    info = path.stat()
+    return {"uid": info.st_uid, "gid": info.st_gid, "mode": stat.S_IMODE(info.st_mode)}
+
+
+def atomic_compose_write(path, data, expected):
+    """Replace only after ownership, group and mode are reproduced and checked."""
+    if os.name != "posix" or not hasattr(os, "chown"):
+        raise ReleaseError("Compose file metadata preservation requires POSIX ownership support")
+    if file_metadata(path) != expected:
+        raise ReleaseError("Compose file ownership or permissions changed")
+    fd, temp = tempfile.mkstemp(prefix=".ourschool-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        current = file_metadata(Path(temp))
+        if (current["uid"], current["gid"]) != (expected["uid"], expected["gid"]):
+            os.chown(temp, expected["uid"], expected["gid"])
+        os.chmod(temp, expected["mode"])
+        if file_metadata(Path(temp)) != expected or file_metadata(path) != expected:
+            raise ReleaseError("Cannot preserve Compose file ownership or permissions")
+        os.replace(temp, path)
+    except OSError as exc:
+        raise ReleaseError("Cannot preserve Compose file ownership or permissions") from exc
     finally:
         if os.path.exists(temp):
             os.unlink(temp)
@@ -270,7 +302,8 @@ def deploy(settings, root, files, envfile, state, manifest):
     record = {"status": "preparing", "release": release.get("version", ""),
               "previous": previous, "images": images, "project": settings["project"],
               "compose_files": [str(x) for x in files], "env_file": str(envfile), "created": stamp,
-              "image_compose_file": str(target_file), "migration_revision": db_health["migration_version"]}
+              "image_compose_file": str(target_file), "migration_revision": db_health["migration_version"],
+              "compose_metadata": file_metadata(target_file)}
     try:
         # Keep sensitive files private; never copy interpolated Compose output into logs.
         for i, source in enumerate(files + [envfile]):
@@ -324,7 +357,7 @@ def deploy(settings, root, files, envfile, state, manifest):
         if [sha256(x) for x in files + [envfile]] != record["config_hashes"] or live_images(args) != previous:
             raise ReleaseError("Configuration or running images changed during preflight")
         atomic_write(state / "needs-recovery", (stamp + "\n").encode(), 0o600)
-        atomic_write(target_file, proposed, target_file.stat().st_mode & 0o777)
+        atomic_compose_write(target_file, proposed, record["compose_metadata"])
         for service in ("backend", "frontend"):
             run(args + ["up", "-d", "--no-deps", service])
             health(args, service, images[service], int(settings.get("health_timeout", 180)))
@@ -393,7 +426,7 @@ def rollback(settings, root, files, envfile, folder, acknowledge):
     record["rollback"] = "in progress; review after interruption"
     save_json(folder / "history.json", record)
     atomic_write(pending, (record["created"] + "\n").encode(), 0o600)
-    atomic_write(target_file, snapshot.read_bytes(), target_file.stat().st_mode & 0o777)
+    atomic_compose_write(target_file, snapshot.read_bytes(), record["compose_metadata"])
     for service in ("backend", "frontend"):
         run(args + ["up", "-d", "--no-deps", service])
         health(args, service, previous[service], int(settings.get("health_timeout", 180)))
@@ -402,7 +435,10 @@ def rollback(settings, root, files, envfile, folder, acknowledge):
     save_json(active_path, {"history": None})
     record["rollback"] = "images restored; database not restored"
     save_json(folder / "history.json", record)
-    (folder.parent / "needs-recovery").unlink(missing_ok=True)
+    try:
+        (folder.parent / "needs-recovery").unlink()
+    except FileNotFoundError:
+        pass
     print("Rollback images healthy; database was not restored. History:", folder)
 
 
@@ -433,7 +469,10 @@ def main():
                     raise ReleaseError("History directory must be directly inside the configured state directory")
                 rollback(settings, root, files, envfile, folder, args.database_compatible)
         finally:
-            lock.unlink(missing_ok=True)
+            try:
+                lock.unlink()
+            except FileNotFoundError:
+                pass
     except (ReleaseError, OSError, KeyError, ValueError) as exc:
         print("Release stopped:", str(exc), file=sys.stderr)
         return 1
