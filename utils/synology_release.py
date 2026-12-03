@@ -90,6 +90,7 @@ def replace_images(data, images):
         raise ReleaseError("Compose file must be UTF-8") from exc
     section = False
     service = None
+    service_indent = None
     found = {}
     for index, line in enumerate(lines):
         body = line.rstrip("\r\n")
@@ -103,16 +104,17 @@ def replace_images(data, images):
             service = None
         if not section:
             continue
-        header = re.match(r"^( +)(backend|frontend):\s*(?:#.*)?$", body)
-        if header:
-            service = header.group(2)
-            indent = len(header.group(1))
-            if service in found:
-                raise ReleaseError("Duplicate service definition")
-            found[service] = None
+        header = re.match(r"^( +)([A-Za-z0-9_.-]+):\s*(?:#.*)?$", body)
+        if header and service_indent is None:
+            service_indent = len(header.group(1))
+        if header and len(header.group(1)) == service_indent:
+            service = header.group(2) if header.group(2) in ("backend", "frontend") else None
+            indent = service_indent
+            if service:
+                if service in found:
+                    raise ReleaseError("Duplicate service definition")
+                found[service] = None
             continue
-        if service and re.match(r"^ {%d}[^ #][^:]*:" % indent, body):
-            service = None
         if service:
             match = re.match(r"^( +)image:([ \t]*)(\"[^\"]*\"|'[^']*'|[^ \t#]+)([ \t]*(?:#.*)?)$", body)
             if match and len(match.group(1)) == indent + 2:

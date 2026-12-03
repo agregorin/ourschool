@@ -41,6 +41,7 @@ def test_compose_edit_preserves_unrelated_bytes_and_rejects_ambiguous_images():
     old, new = images("a"), images("b")
     original = ("services:\r\n  backend:\r\n    image: '" + old["backend"] + "' # keep\r\n"
                 "    environment:\r\n      IMAGE: unchanged\r\n  frontend:\r\n    image: " + old["frontend"] + "\r\n"
+                "    depends_on:\r\n      backend:\r\n        condition: service_healthy\r\n"
                 "  db:\r\n    image: postgres:15\r\n").encode()
     result, found = replace_images(original, new)
     assert found == old
