@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tempfile
 from datetime import datetime, timezone
 
 
@@ -56,8 +57,91 @@ def sha256(path):
 
 
 def save_json(path, obj):
-    path.write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8")
-    os.chmod(path, 0o600)
+    atomic_write(path, (json.dumps(obj, indent=2) + "\n").encode(), 0o600)
+
+
+def atomic_write(path, data, mode):
+    fd, temp = tempfile.mkstemp(prefix=".ourschool-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.chmod(temp, mode)
+        os.replace(temp, path)
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+
+
+def image_file(settings, root, files):
+    path = Path(settings.get("image_compose_file", "docker-compose.yml"))
+    path = (path if path.is_absolute() else root / path).resolve()
+    if path not in [f.resolve() for f in files]:
+        raise ReleaseError("image_compose_file must be one of the configured Compose files")
+    return path
+
+
+def replace_images(data, images):
+    """Edit only direct, literal image fields; reject ambiguous Compose layouts."""
+    try:
+        lines = data.decode("utf-8").splitlines(keepends=True)
+    except UnicodeError as exc:
+        raise ReleaseError("Compose file must be UTF-8") from exc
+    section = False
+    service = None
+    found = {}
+    for index, line in enumerate(lines):
+        body = line.rstrip("\r\n")
+        if re.match(r"^services:\s*(?:#.*)?$", body):
+            if section or found:
+                raise ReleaseError("Ambiguous services section")
+            section = True
+            continue
+        if section and re.match(r"^[^ #\t][^:]*:", body):
+            section = False
+            service = None
+        if not section:
+            continue
+        header = re.match(r"^( +)(backend|frontend):\s*(?:#.*)?$", body)
+        if header:
+            service = header.group(2)
+            indent = len(header.group(1))
+            if service in found:
+                raise ReleaseError("Duplicate service definition")
+            found[service] = None
+            continue
+        if service and re.match(r"^ {%d}[^ #][^:]*:" % indent, body):
+            service = None
+        if service:
+            match = re.match(r"^( +)image:([ \t]*)(\"[^\"]*\"|'[^']*'|[^ \t#]+)([ \t]*(?:#.*)?)$", body)
+            if match and len(match.group(1)) == indent + 2:
+                old = match.group(3)
+                quote = old[0] if old[0] in "\"'" else ""
+                literal = old[1:-1] if quote else old
+                if found[service] is not None or not pinned(literal, service):
+                    raise ReleaseError("Image field must be a unique literal approved digest")
+                found[service] = literal
+                ending = line[len(body):]
+                lines[index] = match.group(1) + "image:" + match.group(2) + quote + images[service] + quote + match.group(4) + ending
+    if set(found) != {"backend", "frontend"} or any(v is None for v in found.values()):
+        raise ReleaseError("Compose file must contain direct literal backend and frontend image fields")
+    return "".join(lines).encode("utf-8"), found
+
+
+def validate_running(record, current, pending, active):
+    previous, target = record["previous"], record["images"]
+    if pending:
+        if pending != record["created"] or any(current[n] not in (previous[n], target[n]) for n in previous):
+            raise ReleaseError("Running images do not match the interrupted deployment")
+    elif (record.get("status") != "deployed" or not active or active.get("history") != record["created"]
+          or current != target):
+        raise ReleaseError("Running images or active history do not match the selected deployment")
+
+
+def verify_revision(status, expected):
+    if not expected or status.get("status") != "healthy" or status.get("migration_version") != expected:
+        raise ReleaseError("Database health or expected migration revision is not verified")
 
 
 def load_settings(path):
@@ -103,10 +187,6 @@ def check_db(cfg):
             or backend.get("DATABASE_NAME", "ourschool") != db.get("POSTGRES_DB", "ourschool")
             or backend.get("DATABASE_USER", "postgres") != db.get("POSTGRES_USER", "postgres")):
         raise ReleaseError("Database topology is not the supported bundled PostgreSQL service")
-
-
-def image_override(path, images):
-    save_json(path, {"services": {name: {"image": images[name]} for name in ("backend", "frontend")}})
 
 
 def service_id(args, name):
@@ -158,12 +238,16 @@ def deploy(settings, root, files, envfile, state, manifest):
         raise ReleaseError("High-risk releases require a separate restore and application rehearsal; use the manual runbook")
     if (state / "needs-recovery").exists():
         raise ReleaseError("An earlier deployment needs operator review and rollback")
-    active = state / "current-images.json"
-    base_files = files + ([active] if active.exists() else [])
-    args = compose(settings, root, base_files, envfile)
+    if (state / "current-images.json").exists():
+        raise ReleaseError("Legacy image override requires operator reconciliation before use")
+    target_file = image_file(settings, root, files)
+    args = compose(settings, root, files, envfile)
     before = config(args)
     check_db(before)
     previous = live_images(args)
+    proposed, literal = replace_images(target_file.read_bytes(), images)
+    if literal != previous or any(before["services"][n].get("image") != previous[n] for n in previous):
+        raise ReleaseError("Running images do not match the authoritative Compose file")
     service_id(args, "db")
     for service in ("backend", "frontend"):
         health(args, service, previous[service], int(settings.get("health_timeout", 180)))
@@ -183,7 +267,8 @@ def deploy(settings, root, files, envfile, state, manifest):
     folder.mkdir(mode=0o700)
     record = {"status": "preparing", "release": release.get("version", ""),
               "previous": previous, "images": images, "project": settings["project"],
-              "compose_files": [str(x) for x in files], "env_file": str(envfile), "created": stamp}
+              "compose_files": [str(x) for x in files], "env_file": str(envfile), "created": stamp,
+              "image_compose_file": str(target_file), "migration_revision": db_health["migration_version"]}
     try:
         # Keep sensitive files private; never copy interpolated Compose output into logs.
         for i, source in enumerate(files + [envfile]):
@@ -191,18 +276,26 @@ def deploy(settings, root, files, envfile, state, manifest):
             shutil.copyfile(source, target)
             os.chmod(target, 0o600)
         record["config_hashes"] = [sha256(x) for x in files + [envfile]]
-        override = folder / "images.json"
-        image_override(override, images)
-        after_args = compose(settings, root, base_files, envfile, override)
-        after = config(after_args)
+        record["target_hash"] = hashlib.sha256(proposed).hexdigest()
+        fd, temporary = tempfile.mkstemp(prefix=".ourschool-compose-", suffix=".yml", dir=target_file.parent)
+        try:
+            with os.fdopen(fd, "wb") as out:
+                out.write(proposed)
+            trial_files = [Path(temporary) if f.resolve() == target_file else f for f in files]
+            after = config(compose(settings, root, trial_files, envfile))
+        finally:
+            os.unlink(temporary)
         check_db(after)
         for name in images:
+            if after["services"][name].get("image") != images[name]:
+                raise ReleaseError("Another Compose file overrides the requested image")
             before["services"][name]["image"] = after["services"][name]["image"]
         if before != after:
-            raise ReleaseError("Release override changes more than the two image references")
+            raise ReleaseError("Compose edit changes more than the two image references")
         save_json(folder / "history.json", record)
         # Pull before backup so a failed pull never triggers service recreation.
-        run(after_args + ["pull", "backend", "frontend"])
+        for name in images:
+            run(["docker", "pull", images[name]])
         for name in images:
             image = json.loads(run(["docker", "image", "inspect", images[name]]))[0]
             labels = image.get("Config", {}).get("Labels", {}) or {}
@@ -226,22 +319,22 @@ def deploy(settings, root, files, envfile, state, manifest):
         save_json(folder / "history.json", record)
         if sha256(backup) != record["backup_sha256"]:
             raise ReleaseError("Backup checksum verification failed")
-        (state / "needs-recovery").write_text(stamp + "\n", encoding="ascii")
-        os.chmod(state / "needs-recovery", 0o600)
+        if [sha256(x) for x in files + [envfile]] != record["config_hashes"] or live_images(args) != previous:
+            raise ReleaseError("Configuration or running images changed during preflight")
+        atomic_write(state / "needs-recovery", (stamp + "\n").encode(), 0o600)
+        atomic_write(target_file, proposed, target_file.stat().st_mode & 0o777)
         for service in ("backend", "frontend"):
-            run(after_args + ["up", "-d", "--no-deps", service])
-            health(after_args, service, images[service], int(settings.get("health_timeout", 180)))
+            run(args + ["up", "-d", "--no-deps", service])
+            health(args, service, images[service], int(settings.get("health_timeout", 180)))
         # Query backend's database-aware endpoint; neither credentials nor body are logged.
-        body = run(after_args + ["exec", "-T", "backend", "curl", "-fsS", "http://localhost:8000/health/db"])
+        body = run(args + ["exec", "-T", "backend", "curl", "-fsS", "http://localhost:8000/health/db"])
         status = json.loads(body)
         if status.get("status") != "healthy" or status.get("migration_version") != release["migration_revision"]:
             raise ReleaseError("Database health or migration status is not verified")
         record["status"] = "deployed"
         record["migration_version"] = status["migration_version"]
         save_json(folder / "history.json", record)
-        temp_active = state / ("current-" + stamp + ".json")
-        image_override(temp_active, images)
-        os.replace(temp_active, active)
+        save_json(state / "active-deployment.json", {"history": stamp})
         (state / "needs-recovery").unlink()
         print("Deployment healthy. History:", folder)
     except Exception:
@@ -255,36 +348,56 @@ def rollback(settings, root, files, envfile, folder, acknowledge):
         raise ReleaseError("Rollback requires --database-compatible after reviewing migrations and data")
     record = read_json(folder / "history.json")
     pending = folder.parent / "needs-recovery"
-    if pending.exists() and pending.read_text(encoding="ascii").strip() != record.get("created"):
-        raise ReleaseError("Rollback must use the history for the interrupted deployment")
+    pending_id = pending.read_text(encoding="ascii").strip() if pending.exists() else None
+    if record.get("created") != folder.name:
+        raise ReleaseError("History identity does not match its directory")
     if record.get("project") != settings["project"] or record.get("compose_files") != [str(x) for x in files] or record.get("env_file") != str(envfile):
         raise ReleaseError("Current project or file paths do not match the recorded deployment")
-    if [sha256(x) for x in files + [envfile]] != record.get("config_hashes"):
-        raise ReleaseError("Compose or environment files changed; review and restore configuration manually")
+    target_file = image_file(settings, root, files)
+    if str(target_file) != record.get("image_compose_file"):
+        raise ReleaseError("Authoritative Compose file does not match history")
+    index = [f.resolve() for f in files].index(target_file)
+    hashes = record["config_hashes"]
+    for i, path in enumerate(files + [envfile]):
+        allowed = {hashes[i]}
+        if i == index:
+            allowed = {record["target_hash"]} if not pending_id else {hashes[i], record["target_hash"]}
+        if sha256(path) not in allowed:
+            raise ReleaseError("Compose or environment files changed; review configuration manually")
     backup = folder / "postgres.dump"
     if not backup.is_file() or not record.get("backup_sha256") or sha256(backup) != record["backup_sha256"]:
         raise ReleaseError("Recorded PostgreSQL backup is missing or failed its checksum")
     previous = record["previous"]
-    if any(not pinned(previous.get(name), name) for name in ("backend", "frontend")):
+    if any(not pinned(group.get(name), name) for group in (previous, record["images"]) for name in ("backend", "frontend")):
         raise ReleaseError("Recorded rollback images are not pinned")
-    override = folder / "rollback-images.json"
-    image_override(override, previous)
-    args = compose(settings, root, files, envfile, override)
+    snapshot = folder / ("config-" + str(index))
+    if sha256(snapshot) != hashes[index]:
+        raise ReleaseError("Saved Compose file failed its checksum")
+    args = compose(settings, root, files, envfile)
     check_db(config(args))
-    run(args + ["pull", "backend", "frontend"])
+    active_path = folder.parent / "active-deployment.json"
+    active = read_json(active_path) if active_path.exists() else None
+    validate_running(record, live_images(args), pending_id, active)
+    verify_revision(json.loads(run(args + ["exec", "-T", "backend", "curl", "-fsS", "http://localhost:8000/health/db"])), record.get("migration_revision"))
+    for name in previous:
+        run(["docker", "pull", previous[name]])
+    for i, path in enumerate(files + [envfile]):
+        allowed = {hashes[i]}
+        if i == index:
+            allowed = {record["target_hash"]} if not pending_id else {hashes[i], record["target_hash"]}
+        if sha256(path) not in allowed:
+            raise ReleaseError("Configuration changed during rollback preflight")
+    validate_running(record, live_images(args), pending_id, active)
     record["rollback"] = "in progress; review after interruption"
     save_json(folder / "history.json", record)
-    pending.write_text(record["created"] + "\n", encoding="ascii")
-    os.chmod(pending, 0o600)
+    atomic_write(pending, (record["created"] + "\n").encode(), 0o600)
+    atomic_write(target_file, snapshot.read_bytes(), target_file.stat().st_mode & 0o777)
     for service in ("backend", "frontend"):
         run(args + ["up", "-d", "--no-deps", service])
         health(args, service, previous[service], int(settings.get("health_timeout", 180)))
     status = json.loads(run(args + ["exec", "-T", "backend", "curl", "-fsS", "http://localhost:8000/health/db"]))
-    if status.get("status") != "healthy" or status.get("migration_version") in (None, "unknown", "not_initialized"):
-        raise ReleaseError("Rollback database health or migration status is not verified")
-    temp_active = folder.parent / ("current-rollback-" + record["created"] + ".json")
-    image_override(temp_active, previous)
-    os.replace(temp_active, folder.parent / "current-images.json")
+    verify_revision(status, record.get("migration_revision"))
+    save_json(active_path, {"history": None})
     record["rollback"] = "images restored; database not restored"
     save_json(folder / "history.json", record)
     (folder.parent / "needs-recovery").unlink(missing_ok=True)
